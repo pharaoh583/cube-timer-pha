@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   ArrowDown, BarChart3, Check, ChevronDown, Clock3,
   Layers3, RotateCw, Settings2, Sparkles, Timer, Trash2, X,
 } from "lucide-react";
-import { average, deviation, formatTime, rollingAverage, type Solve } from "@/lib/stats";
+import { average, deviation, formatTime, solveStatistics, type Solve } from "@/lib/stats";
 import { timerKeyTransition, type TimerStatus } from "@/lib/timerKeyboard";
 
 type EventId = "333" | "444" | "skewb";
@@ -23,6 +23,55 @@ function CubeMark() {
   return <svg viewBox="0 0 36 40" fill="none" aria-hidden="true"><path d="M18 2 33 10.4v18L18 37 3 28.4v-18L18 2Z" fill="#7955e8" stroke="#7955e8" strokeWidth="2" strokeLinejoin="round"/><path d="m3.7 10.7 14.3 8 14.3-8M18 18.7V36M10.8 6.1 25 14.7M25.2 6.1 11 14.7M10.5 14.7v17.6M25.5 14.7v17.6M3.5 19.5l14.5 8 14.5-8" stroke="white" strokeOpacity=".8" strokeWidth="1.25"/></svg>;
 }
 
+function StatisticsTable({ values }: { values: number[] }) {
+  return <table className="stats-table">
+    <thead><tr><th scope="col">STATISTIC</th><th scope="col">TIME</th></tr></thead>
+    <tbody>{solveStatistics(values).map((stat) => <tr key={stat.label}><th scope="row">{stat.label}</th><td>{stat.value === null ? "—" : `${formatTime(stat.value)} s`}</td></tr>)}</tbody>
+  </table>;
+}
+
+function DetailsDialog({ title, onClose, returnFocus, children }: { title: string; onClose: () => void; returnFocus: RefObject<HTMLElement | null>; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    const trigger = returnFocus.current;
+    element.showModal();
+    return () => { element.close(); trigger?.focus(); };
+  }, [returnFocus]);
+
+  return <dialog ref={dialog} className="modal details-modal" aria-labelledby="details-title" onCancel={(e) => { e.preventDefault(); onClose(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="modal-heading"><div><div className="eyebrow muted">A CLOSER LOOK</div><h2 id="details-title">{title}</h2></div><button className="icon-button" aria-label="Close details" onClick={onClose} autoFocus><X size={19}/></button></div>
+    {children}
+  </dialog>;
+}
+
+function ScramblePicture({ solve }: { solve: Solve }) {
+  const container = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let player: HTMLElement | undefined;
+    import("cubing/twisty").then(({ TwistyPlayer }) => {
+      if (!active || !container.current) return;
+      const puzzle = solve.event === "333" ? "3x3x3" : solve.event === "444" ? "4x4x4" : "skewb";
+      const twisty = new TwistyPlayer({ puzzle, alg: solve.scramble, visualization: "2D", controlPanel: "none", background: "none" });
+      twisty.timestamp = "end";
+      twisty.setAttribute("aria-label", "Scrambled puzzle");
+      player = twisty;
+      container.current.appendChild(twisty);
+    }).catch((error: unknown) => {
+      console.error("Could not display the scramble picture:", error);
+      if (active) setFailed(true);
+    });
+    return () => { active = false; player?.remove(); };
+  }, [solve]);
+
+  return failed ? <p className="picture-error" role="status">Could not display the scramble picture.</p> : <div className="scramble-picture" ref={container} />;
+}
+
 export default function Home() {
   const [event, setEvent] = useState<EventId>("333");
   const [solves, setSolves] = useState<Solve[]>([]);
@@ -38,12 +87,15 @@ export default function Home() {
   const [scrambleFailed, setScrambleFailed] = useState(false);
   const [scrambleVersion, setScrambleVersion] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedSolve, setSelectedSolve] = useState<Solve | null>(null);
+  const [selectedPhase, setSelectedPhase] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const started = useRef(0);
   const inspectionStarted = useRef(0);
   const storageBlocked = useRef(false);
   const timerArea = useRef<HTMLDivElement>(null);
   const startKeyArmed = useRef(false);
+  const detailsTrigger = useRef<HTMLElement | null>(null);
 
   /* Browser storage is only available after hydration. */
   /* eslint-disable react-hooks/set-state-in-effect */
@@ -106,7 +158,7 @@ export default function Home() {
   }, [status, settings.inspectionSeconds]);
 
   const advance = useCallback(() => {
-    if (settingsOpen) return;
+    if (settingsOpen || selectedSolve || selectedPhase !== null) return;
     const now = performance.now();
     if (status === "idle") {
       if (!scramble) return;
@@ -140,7 +192,7 @@ export default function Home() {
         setScrambleVersion((version) => version + 1);
       }
     }
-  }, [event, scramble, settings, settingsOpen, splits, status]);
+  }, [event, scramble, settings, settingsOpen, selectedSolve, selectedPhase, splits, status]);
 
   useEffect(() => {
     const isControl = (target: EventTarget | null) =>
@@ -155,7 +207,7 @@ export default function Home() {
         repeat: e.repeat,
         modified: e.ctrlKey || e.altKey || e.metaKey,
         isControl: isControl(e.target),
-      }, { status, settingsOpen, scrambleReady: !!scramble });
+      }, { status, settingsOpen: settingsOpen || !!selectedSolve || selectedPhase !== null, scrambleReady: !!scramble });
       startKeyArmed.current = transition.armed;
       if (transition.preventDefault) e.preventDefault();
       if (transition.cancel) {
@@ -176,7 +228,7 @@ export default function Home() {
       window.removeEventListener("keyup", handleKey);
       window.removeEventListener("blur", blur);
     };
-  }, [advance, scramble, settingsOpen, status]);
+  }, [advance, scramble, settingsOpen, selectedSolve, selectedPhase, status]);
 
   const current = useMemo(() => solves.filter((solve) => solve.event === event), [solves, event]);
   const times = current.map((solve) => solve.time);
@@ -226,23 +278,16 @@ export default function Home() {
 
           {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={15}/></button></div>}
           {scrambleFailed && <div className="error" role="alert">Could not generate a scramble. Check that the app server is running, then try a new scramble.</div>}
-          <div className="dashboard">
+          <div className="dashboard" onClickCapture={(e) => {
+            if (e.target instanceof Element) {
+              const trigger = e.target.closest<HTMLElement>(".solve-detail-button, .phase-detail-button");
+              if (trigger) detailsTrigger.current = trigger;
+            }
+          }}>
           <div className="dashboard-column statistics-column">
           <div className="section-title" id="statistics"><div><div className="eyebrow muted">THE BIG PICTURE</div><h2>Your statistics <span className="count-pill">{current.length} solves</span></h2><p>A snapshot of how you&apos;re doing.</p></div></div>
-          <div className="panel stats-panel"><table className="stats-table">
-            <thead><tr><th scope="col">STATISTIC</th><th scope="col">TIME</th></tr></thead>
-            <tbody>
-            {[
-              { label: "Best time", value: times.length ? low : null },
-              { label: "Average of 5", value: rollingAverage(times, 5) },
-              { label: "Average of 12", value: rollingAverage(times, 12) },
-              { label: "Average of 100", value: rollingAverage(times, 100) },
-              { label: "Mean", value: average(times) },
-              { label: "Std. deviation", value: deviation(times) },
-            ].map((stat) => <tr key={stat.label}><th scope="row">{stat.label}</th><td>{stat.value === null ? "—" : `${formatTime(stat.value)} s`}</td></tr>)}
-            </tbody>
-          </table></div>
-          <section className="panel recent-panel"><div className="panel-heading"><div><div className="eyebrow muted">KEEPING TRACK</div><h3>Recent solves <span className="count-pill">{current.length}</span></h3></div><span className="subtle-icon"><Clock3 size={19}/></span></div><div className="table-head"><span>#</span><span>TIME</span><span>PHASES</span><span></span></div>{current.length === 0 ? <div className="empty"><div className="empty-icon"><Timer size={22}/></div><strong>No solves yet</strong><p>Your times will appear here after your first solve.</p></div> : <div className="solve-list">{current.map((solve, index) => <div className="solve-row" key={solve.id}><span>{current.length - index}</span><strong>{formatTime(solve.time)}</strong><span>{solve.phases.length} {solve.phases.length === 1 ? "phase" : "phases"}</span><button aria-label={`Delete solve ${current.length - index}`} onClick={() => setSolves((previous) => previous.filter((item) => item.id !== solve.id))}><Trash2 size={15}/></button></div>)}</div>}<div className="panel-foot">{latest ? `Latest solve · ${new Date(latest.date).toLocaleDateString()}` : "Your solve history lives here"} <ArrowDown size={14}/></div></section>
+          <div className="panel stats-panel"><StatisticsTable values={times} /></div>
+          <section className="panel recent-panel"><div className="panel-heading"><div><div className="eyebrow muted">KEEPING TRACK</div><h3>Recent solves <span className="count-pill">{current.length}</span></h3></div><span className="subtle-icon"><Clock3 size={19}/></span></div><div className="table-head"><span>#</span><span>TIME</span><span>PHASES</span><span></span></div>{current.length === 0 ? <div className="empty"><div className="empty-icon"><Timer size={22}/></div><strong>No solves yet</strong><p>Your times will appear here after your first solve.</p></div> : <div className="solve-list">{current.map((solve, index) => <div className="solve-row" key={solve.id}><span>{current.length - index}</span><button className="solve-detail-button" disabled={status !== "idle"} aria-label={`View solve ${current.length - index}, ${formatTime(solve.time)} seconds`} onClick={() => { startKeyArmed.current = false; setSelectedSolve(solve); }}>{formatTime(solve.time)}</button><span>{solve.phases.length} {solve.phases.length === 1 ? "phase" : "phases"}</span><button aria-label={`Delete solve ${current.length - index}`} onClick={() => setSolves((previous) => previous.filter((item) => item.id !== solve.id))}><Trash2 size={15}/></button></div>)}</div>}<div className="panel-foot">{latest ? `Latest solve · ${new Date(latest.date).toLocaleDateString()}` : "Your solve history lives here"} <ArrowDown size={14}/></div></section>
           </div>
 
           <div className="dashboard-column timer-column">
@@ -271,13 +316,24 @@ export default function Home() {
 
           <div className="dashboard-column analysis-column">
           <div className="column-heading"><div className="eyebrow muted">BREAK IT DOWN</div><h2>Phase analysis</h2><p>Understand where your time goes.</p></div>
-          <section className="panel phase-panel" id="phases"><div className="panel-heading"><div><h3>Phase insights</h3><p className="panel-description">Compare your phase performance.</p></div><button className="outline-button" disabled={status !== "idle"} onClick={() => setSettingsOpen(true)}><Settings2 size={15}/> Configure</button></div><div className="phase-summary"><span><span className="online-dot"/> {settings.phases} {settings.phases === 1 ? "phase" : "phases"} configured</span><span>Based on {phaseSolves.length} matching {phaseSolves.length === 1 ? "solve" : "solves"}</span></div><div className="phase-table"><div className="phase-row phase-head"><span>PHASE</span><span>AVG. SHARE</span><span>MEAN</span><span>STD. DEV.</span></div>{phaseStats.map((phase, index) => <div className="phase-row" key={index}><span><i className={`phase-dot phase-${index % 4}`}/> Phase {index + 1}</span><span>{phase.percent === null ? "—" : `${phase.percent.toFixed(1)}%`}</span><span>{phase.mean === null ? "—" : `${formatTime(phase.mean)} s`}</span><span>{phase.deviation === null ? "—" : `${formatTime(phase.deviation)} s`}</span></div>)}</div></section>
+          <section className="panel phase-panel" id="phases"><div className="panel-heading"><div><h3>Phase insights</h3><p className="panel-description">Compare your phase performance.</p></div><button className="outline-button" disabled={status !== "idle"} onClick={() => setSettingsOpen(true)}><Settings2 size={15}/> Configure</button></div><div className="phase-summary"><span><span className="online-dot"/> {settings.phases} {settings.phases === 1 ? "phase" : "phases"} configured</span><span>Based on {phaseSolves.length} matching {phaseSolves.length === 1 ? "solve" : "solves"}</span></div><div className="phase-table"><div className="phase-row phase-head"><span>PHASE</span><span>AVG. SHARE</span><span>MEAN</span><span>STD. DEV.</span></div>{phaseStats.map((phase, index) => <button type="button" className="phase-row phase-detail-button" key={index} disabled={status !== "idle"} aria-label={`View phase ${index + 1} statistics`} onClick={() => { startKeyArmed.current = false; setSelectedPhase(index); }}><span><i className={`phase-dot phase-${index % 4}`}/> Phase {index + 1}</span><span>{phase.percent === null ? "—" : `${phase.percent.toFixed(1)}%`}</span><span>{phase.mean === null ? "—" : `${formatTime(phase.mean)} s`}</span><span>{phase.deviation === null ? "—" : `${formatTime(phase.deviation)} s`}</span></button>)}</div></section>
             <section className="panel distribution"><div className="panel-heading"><div><div className="eyebrow muted">FIND YOUR RHYTHM</div><h3>Time distribution</h3></div><span className="subtle-icon"><BarChart3 size={19}/></span></div><p className="panel-description">See where your solves tend to land, with a count for every time range.</p>{times.length ? <><div className="distribution-summary"><div><span>FASTEST</span><strong>{formatTime(low)} s</strong></div><div><span>MOST COMMON</span><strong>{formatTime(distributionBuckets[peakBucket].start)}–{formatTime(distributionBuckets[peakBucket].end)} s</strong></div><div><span>SLOWEST</span><strong>{formatTime(maxTime)} s</strong></div></div><div className="chart" role="img" aria-label={`Time distribution from ${formatTime(low)} seconds to ${formatTime(maxTime)} seconds`}>{distributionBuckets.map((bucket, index) => <div className="bar-column" key={index}><span className={`bar-count${bucket.count ? " visible" : ""}`}>{bucket.count || ""}</span><div className="bar" title={`${bucket.count} ${bucket.count === 1 ? "solve" : "solves"}: ${formatTime(bucket.start)}–${formatTime(bucket.end)} s`} style={{ height: `${bucket.count / maxBucket * 100}%` }} /></div>)}</div><div className="chart-labels"><span>Fastest · {formatTime(low)} s</span><span>Mean · {meanTime === null ? "—" : `${formatTime(meanTime)} s`}</span><span>Slowest · {formatTime(maxTime)} s</span></div><div className="distribution-ranges" aria-label="Distribution ranges">{distributionBuckets.map((bucket, index) => <span key={index} title={`${bucket.count} ${bucket.count === 1 ? "solve" : "solves"} in ${formatTime(bucket.start)}–${formatTime(bucket.end)} s`}>{formatTime(bucket.start)}–{formatTime(bucket.end)} s: <strong>{bucket.count}</strong></span>)}</div></> : <><div className="chart"><div className="chart-empty">Your distribution will appear here</div></div><div className="chart-labels"><span>—</span><span>SOLVE TIME</span><span>—</span></div></>}<div className="panel-foot">Based on {times.length} {times.length === 1 ? "solve" : "solves"} <span className="legend"><i/> Solve count</span></div></section>
           </div>
           </div>
           <footer>Made for the moments between scrambles. <span>Keep turning ✳</span></footer>
         </div>
       </main>
+      {selectedSolve && <DetailsDialog title="Solve details" returnFocus={detailsTrigger} onClose={() => setSelectedSolve(null)}>
+        <p className="details-subtitle">{events.find((item) => item.id === selectedSolve.event)?.label} · {new Date(selectedSolve.date).toLocaleString()}</p>
+        <div className="details-time">{formatTime(selectedSolve.time)} <small>s</small></div>
+        <h3 className="details-label">Scramble</h3><p className="details-scramble">{selectedSolve.scramble || "Scramble unavailable."}</p>
+        {selectedSolve.scramble && <ScramblePicture solve={selectedSolve} />}
+        <h3 className="details-label">Phase times</h3><ol className="details-phases">{selectedSolve.phases.map((phase, index) => <li key={index}><span>Phase {index + 1}</span><strong>{formatTime(phase)} s</strong></li>)}</ol>
+      </DetailsDialog>}
+      {selectedPhase !== null && <DetailsDialog title={`Phase ${selectedPhase + 1} statistics`} returnFocus={detailsTrigger} onClose={() => setSelectedPhase(null)}>
+        <p className="details-subtitle">Based on {phaseSolves.length} {phaseSolves.length === 1 ? "solve" : "solves"} with {settings.phases} {settings.phases === 1 ? "phase" : "phases"}.</p>
+        <StatisticsTable values={phaseSolves.map((solve) => solve.phases[selectedPhase])} />
+      </DetailsDialog>}
       {settingsOpen && <div className="modal-backdrop" onClick={closeSettings}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}><div className="modal-heading"><div><div className="eyebrow muted">MAKE IT YOURS</div><h2 id="settings-title">Timer settings</h2></div><button className="icon-button" aria-label="Close settings" onClick={closeSettings}><X size={19}/></button></div><p>Set up your timer for the way you practice.</p><label className="setting-row"><span><strong>Number of phases</strong><small>Press any key to record each phase.</small></span><input type="number" min="1" max="10" value={settings.phases} onChange={(e) => { setSettings({ ...settings, phases: Math.min(10, Math.max(1, Math.round(Number(e.target.value) || 1))) }); setFinishedPhases(null); }}/></label><label className="setting-row"><span><strong>Inspection time</strong><small>Start a countdown before each solve.</small></span><input className="checkbox" type="checkbox" checked={settings.inspection} onChange={(e) => setSettings({ ...settings, inspection: e.target.checked })}/></label>{settings.inspection && <label className="setting-row"><span><strong>Inspection duration</strong><small>From 1 to 60 seconds. Overtime is shown without a penalty.</small></span><div className="input-unit"><input type="number" min="1" max="60" value={settings.inspectionSeconds} onChange={(e) => setSettings({ ...settings, inspectionSeconds: Math.min(60, Math.max(1, Number(e.target.value) || 1)) })}/> sec</div></label>}<button className="done-button" onClick={closeSettings}>Done</button></div></div>}
     </div>
   );

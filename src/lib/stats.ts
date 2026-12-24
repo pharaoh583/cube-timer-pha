@@ -23,6 +23,17 @@ export function rollingAverage(values: number[], count: number): number | null {
   return average(sorted.slice(trim, -trim));
 }
 
+export function solveStatistics(values: number[]): { label: string; value: number | null }[] {
+  return [
+    { label: "Best time", value: values.length ? values.reduce((best, value) => Math.min(best, value), Infinity) : null },
+    { label: "Average of 5", value: rollingAverage(values, 5) },
+    { label: "Average of 12", value: rollingAverage(values, 12) },
+    { label: "Average of 100", value: rollingAverage(values, 100) },
+    { label: "Mean", value: average(values) },
+    { label: "Std. deviation", value: deviation(values) },
+  ];
+}
+
 export function formatTime(milliseconds: number): string {
   const centiseconds = Math.floor(milliseconds / 10);
   const minutes = Math.floor(centiseconds / 6000);

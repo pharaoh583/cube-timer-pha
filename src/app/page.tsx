@@ -1,0 +1,275 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown, BarChart3, Check, ChevronDown, Clock3,
+  Layers3, RotateCw, Settings2, Sparkles, Timer, Trash2, X,
+} from "lucide-react";
+import { average, deviation, formatTime, rollingAverage, type Solve } from "@/lib/stats";
+import { timerKeyTransition, type TimerStatus } from "@/lib/timerKeyboard";
+
+type EventId = "333" | "444" | "skewb";
+type Settings = { phases: number; inspection: boolean; inspectionSeconds: number };
+
+const events: { id: EventId; label: string; short: string }[] = [
+  { id: "333", label: "3×3 Cube", short: "3×3" },
+  { id: "444", label: "4×4 Cube", short: "4×4" },
+  { id: "skewb", label: "Skewb", short: "Skewb" },
+];
+const defaults: Settings = { phases: 1, inspection: false, inspectionSeconds: 15 };
+const storageKey = "cubicle-timer-v1";
+
+function CubeMark() {
+  return <svg viewBox="0 0 36 40" fill="none" aria-hidden="true"><path d="M18 2 33 10.4v18L18 37 3 28.4v-18L18 2Z" fill="#7955e8" stroke="#7955e8" strokeWidth="2" strokeLinejoin="round"/><path d="m3.7 10.7 14.3 8 14.3-8M18 18.7V36M10.8 6.1 25 14.7M25.2 6.1 11 14.7M10.5 14.7v17.6M25.5 14.7v17.6M3.5 19.5l14.5 8 14.5-8" stroke="white" strokeOpacity=".8" strokeWidth="1.25"/></svg>;
+}
+
+export default function Home() {
+  const [event, setEvent] = useState<EventId>("333");
+  const [solves, setSolves] = useState<Solve[]>([]);
+  const [settings, setSettings] = useState<Settings>(defaults);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState<TimerStatus>("idle");
+  const [elapsed, setElapsed] = useState(0);
+  const [inspectionLeft, setInspectionLeft] = useState(15);
+  const [splits, setSplits] = useState<number[]>([]);
+  const [finishedPhases, setFinishedPhases] = useState<number[] | null>(null);
+  const [scramble, setScramble] = useState("");
+  const [scrambleFailed, setScrambleFailed] = useState(false);
+  const [scrambleVersion, setScrambleVersion] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const started = useRef(0);
+  const inspectionStarted = useRef(0);
+  const storageBlocked = useRef(false);
+  const timerArea = useRef<HTMLDivElement>(null);
+  const startKeyArmed = useRef(false);
+
+  /* Browser storage is only available after hydration. */
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        const data = JSON.parse(saved);
+        if (Array.isArray(data.solves)) setSolves(data.solves.filter((solve: Solve) =>
+          solve && typeof solve.id === "string" && events.some((item) => item.id === solve.event) &&
+          typeof solve.time === "number" && Number.isFinite(solve.time) && solve.time >= 0 &&
+          typeof solve.date === "number" && Number.isFinite(solve.date) && typeof solve.scramble === "string" &&
+          Array.isArray(solve.phases) && solve.phases.length > 0 &&
+          solve.phases.every((phase: number) => typeof phase === "number" && Number.isFinite(phase) && phase >= 0)));
+        if (data.settings) {
+          setSettings({
+            phases: Number.isInteger(data.settings.phases) ? Math.min(10, Math.max(1, data.settings.phases)) : 1,
+            inspection: data.settings.inspection === true,
+            inspectionSeconds: Number.isFinite(data.settings.inspectionSeconds) ? Math.min(60, Math.max(1, Math.round(data.settings.inspectionSeconds))) : 15,
+          });
+        }
+        if (events.some((item) => item.id === data.event)) setEvent(data.event);
+      }
+    } catch {
+      storageBlocked.current = true;
+      setError("Could not read saved data. Your browser storage may be unavailable.");
+    }
+    setLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (!loaded || storageBlocked.current) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ solves, settings, event }));
+    } catch {
+      setError("Could not save your data. Check your browser storage settings.");
+    }
+  }, [solves, settings, event, loaded]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/scramble?event=${event}`, { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error("Scramble request failed");
+        return response.json() as Promise<{ scramble: string }>;
+      })
+      .then((result) => { if (active) { setScramble(result.scramble); setScrambleFailed(false); } })
+      .catch(() => { if (active) { setScramble(""); setScrambleFailed(true); } });
+    return () => { active = false; };
+  }, [event, scrambleVersion]);
+
+  useEffect(() => {
+    if (status === "idle") return;
+    const interval = window.setInterval(() => {
+      if (status === "running") setElapsed(performance.now() - started.current);
+      else setInspectionLeft(settings.inspectionSeconds - (performance.now() - inspectionStarted.current) / 1000);
+    }, 30);
+    return () => window.clearInterval(interval);
+  }, [status, settings.inspectionSeconds]);
+
+  const advance = useCallback(() => {
+    if (settingsOpen) return;
+    const now = performance.now();
+    if (status === "idle") {
+      if (!scramble) return;
+      setSplits([]);
+      setFinishedPhases(null);
+      setElapsed(0);
+      if (settings.inspection) {
+        inspectionStarted.current = now;
+        setInspectionLeft(settings.inspectionSeconds);
+        setStatus("inspection");
+      } else {
+        started.current = now;
+        setStatus("running");
+      }
+    } else if (status === "inspection") {
+      started.current = now;
+      setStatus("running");
+    } else {
+      const time = now - started.current;
+      if (splits.length < settings.phases - 1) {
+        setSplits([...splits, time]);
+        setElapsed(time);
+      } else {
+        const boundaries = [0, ...splits, time];
+        const phases = boundaries.slice(1).map((value, index) => value - boundaries[index]);
+        setSolves((previous) => [{ id: crypto.randomUUID(), event, time, phases, scramble, date: Date.now() }, ...previous]);
+        setFinishedPhases(phases);
+        setElapsed(time);
+        setStatus("idle");
+        setScramble("");
+        setScrambleVersion((version) => version + 1);
+      }
+    }
+  }, [event, scramble, settings, settingsOpen, splits, status]);
+
+  useEffect(() => {
+    const isControl = (target: EventTarget | null) =>
+      target instanceof HTMLInputElement || target instanceof HTMLSelectElement ||
+      target instanceof HTMLButtonElement || target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLElement && target.isContentEditable);
+
+    const handleKey = (e: KeyboardEvent) => {
+      const transition = timerKeyTransition(startKeyArmed.current, {
+        type: e.type === "keydown" ? "keydown" : "keyup",
+        code: e.code,
+        repeat: e.repeat,
+        modified: e.ctrlKey || e.altKey || e.metaKey,
+        isControl: isControl(e.target),
+      }, { status, settingsOpen, scrambleReady: !!scramble });
+      startKeyArmed.current = transition.armed;
+      if (transition.preventDefault) e.preventDefault();
+      if (transition.cancel) {
+        setStatus("idle");
+        setElapsed(0);
+        setSplits([]);
+        setFinishedPhases(null);
+      }
+      if (transition.advance) advance();
+    };
+
+    const blur = () => { startKeyArmed.current = false; };
+    window.addEventListener("keydown", handleKey);
+    window.addEventListener("keyup", handleKey);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+      window.removeEventListener("keyup", handleKey);
+      window.removeEventListener("blur", blur);
+    };
+  }, [advance, scramble, settingsOpen, status]);
+
+  const current = useMemo(() => solves.filter((solve) => solve.event === event), [solves, event]);
+  const times = current.map((solve) => solve.time);
+  const phaseSolves = current.filter((solve) => solve.phases.length === settings.phases);
+  const phaseStats = Array.from({ length: settings.phases }, (_, index) => {
+    const values = phaseSolves.map((solve) => solve.phases[index]);
+    return { mean: average(values), deviation: deviation(values), percent: average(phaseSolves.map((solve) => solve.time > 0 ? solve.phases[index] / solve.time * 100 : 0)) };
+  });
+  const maxTime = times.reduce((max, time) => Math.max(max, time), 1);
+  const low = times.length ? times.reduce((min, time) => Math.min(min, time), Infinity) : 0;
+  const range = Math.max(maxTime - low, 1000);
+  const buckets = Array.from({ length: 10 }, () => 0);
+  times.forEach((time) => { buckets[Math.min(9, Math.floor((time - low) / range * 10))]++; });
+  const maxBucket = Math.max(...buckets, 1);
+  const selectedEvent = events.find((item) => item.id === event)!;
+  const latest = current[0];
+  const timerHint = status === "inspection" ? "Inspection in progress" : status === "running" ? `Phase ${splits.length + 1} of ${settings.phases}` : "Ready when you are";
+  const focusTimer = () => timerArea.current?.focus({ preventScroll: true });
+  const closeSettings = () => { setSettingsOpen(false); focusTimer(); };
+  const restartSession = () => {
+    if (!window.confirm(`Restart the ${selectedEvent.label} session? This permanently deletes its ${current.length} saved ${current.length === 1 ? "solve" : "solves"}. Other events are not affected.`)) { focusTimer(); return; }
+    setSolves((previous) => previous.filter((solve) => solve.event !== event));
+    setElapsed(0);
+    setSplits([]);
+    setFinishedPhases(null);
+    setScramble("");
+    setScrambleFailed(false);
+    setScrambleVersion((version) => version + 1);
+    focusTimer();
+  };
+
+  return (
+    <div className="app-shell">
+      <main className="main" id="timer">
+        <header className="topbar"><div className="brand"><div className="brand-icon"><CubeMark /></div><div><strong>cubicle<span>.</span></strong><small>YOUR SOLVE SPACE</small></div></div><div className="top-actions"><span className="saved"><span /> Saved locally</span><button className="icon-button" aria-label="Open settings" disabled={status !== "idle"} onClick={() => setSettingsOpen(true)}><Settings2 size={18}/></button></div></header>
+        <div className="content">
+          <div className="page-heading"><div><div className="eyebrow"><span /> YOUR PRACTICE SPACE</div><h1>Let&apos;s get solving<span>.</span></h1><p>A little better, one solve at a time.</p></div><div className="heading-actions"><div className="event-control"><label htmlFor="event">CURRENT EVENT</label><div className="select-wrap"><select id="event" value={event} disabled={status !== "idle"} onChange={(e) => { setEvent(e.target.value as EventId); setScramble(""); setScrambleFailed(false); setElapsed(0); setSplits([]); setFinishedPhases(null); focusTimer(); }}><option value="333">3×3 Cube</option><option value="444">4×4 Cube</option><option value="skewb">Skewb</option></select><ChevronDown size={16}/></div></div><button className="outline-button restart-button" disabled={!loaded || status !== "idle"} onClick={restartSession}><RotateCw size={15}/> Restart session</button></div></div>
+
+          {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={15}/></button></div>}
+          {scrambleFailed && <div className="error" role="alert">Could not generate a scramble. Check that the app server is running, then try a new scramble.</div>}
+          <div className="dashboard">
+          <div className="dashboard-column statistics-column">
+          <div className="section-title" id="statistics"><div><div className="eyebrow muted">THE BIG PICTURE</div><h2>Your statistics <span className="count-pill">{current.length} solves</span></h2><p>A snapshot of how you&apos;re doing.</p></div></div>
+          <div className="panel stats-panel"><table className="stats-table">
+            <thead><tr><th scope="col">STATISTIC</th><th scope="col">TIME</th></tr></thead>
+            <tbody>
+            {[
+              { label: "Best time", value: times.length ? low : null },
+              { label: "Average of 5", value: rollingAverage(times, 5) },
+              { label: "Average of 12", value: rollingAverage(times, 12) },
+              { label: "Average of 100", value: rollingAverage(times, 100) },
+              { label: "Mean", value: average(times) },
+              { label: "Std. deviation", value: deviation(times) },
+            ].map((stat) => <tr key={stat.label}><th scope="row">{stat.label}</th><td>{stat.value === null ? "—" : `${formatTime(stat.value)} s`}</td></tr>)}
+            </tbody>
+          </table></div>
+          <section className="panel recent-panel"><div className="panel-heading"><div><div className="eyebrow muted">KEEPING TRACK</div><h3>Recent solves <span className="count-pill">{current.length}</span></h3></div><span className="subtle-icon"><Clock3 size={19}/></span></div><div className="table-head"><span>#</span><span>TIME</span><span>PHASES</span><span></span></div>{current.length === 0 ? <div className="empty"><div className="empty-icon"><Timer size={22}/></div><strong>No solves yet</strong><p>Your times will appear here after your first solve.</p></div> : <div className="solve-list">{current.map((solve, index) => <div className="solve-row" key={solve.id}><span>{current.length - index}</span><strong>{formatTime(solve.time)}</strong><span>{solve.phases.length} {solve.phases.length === 1 ? "phase" : "phases"}</span><button aria-label={`Delete solve ${current.length - index}`} onClick={() => setSolves((previous) => previous.filter((item) => item.id !== solve.id))}><Trash2 size={15}/></button></div>)}</div>}<div className="panel-foot">{latest ? `Latest solve · ${new Date(latest.date).toLocaleDateString()}` : "Your solve history lives here"} <ArrowDown size={14}/></div></section>
+          </div>
+
+          <div className="dashboard-column timer-column">
+          <div className="column-heading"><div className="eyebrow muted">YOUR PRACTICE</div><h2>Timer</h2><p>{selectedEvent.short} session</p></div>
+          <section className="timer-card">
+            <div className="card-top"><div className="card-label"><span className="purple-icon"><Sparkles size={15}/></span> SCRAMBLE <span className="event-pill">{selectedEvent.short}</span></div><div className="scramble-actions"><button title="Copy scramble" disabled={!scramble} onClick={async () => { try { await navigator.clipboard.writeText(scramble); setCopied(true); window.setTimeout(() => setCopied(false), 1600); } catch { setError("Could not copy the scramble."); } focusTimer(); }}>{copied ? <Check size={16}/> : <span className="copy-icon">⧉</span>} <span>{copied ? "Copied" : "Copy"}</span></button><button title="New scramble" disabled={status !== "idle"} onClick={() => { setScramble(""); setScrambleFailed(false); setScrambleVersion((v) => v + 1); focusTimer(); }}><RotateCw size={15}/><span>New scramble</span></button></div></div>
+            <div className="scramble">{scramble || (scrambleFailed ? "Scramble unavailable." : "Generating scramble...")}</div>
+            <div className="timer-divider" />
+            <div className="timer-area" ref={timerArea} tabIndex={-1} aria-label="Timer"><div className="timer-status"><span className={status === "running" ? "running-dot" : ""} /> {timerHint}</div><div className={`timer-display ${status !== "idle" ? "timing" : ""}`}>{status === "inspection" ? `${inspectionLeft < 0 ? "+" : ""}${Math.ceil(Math.abs(inspectionLeft))}` : formatTime(elapsed)}</div><div className="timer-instruction"><span className="key">{status === "running" ? "any key" : "space"}</span> {status === "inspection" ? "release to start your solve" : status === "running" ? (splits.length < settings.phases - 1 ? "to record the next phase" : "to finish your solve") : scramble ? "release to start" : "when a scramble is ready"}{status !== "idle" && <> · <span className="key">esc</span> to cancel</>}</div></div>
+
+          <section className="live-phases" aria-label="Solve phases">
+            <div className="panel-heading"><div><div className="eyebrow muted">SOLVE BREAKDOWN</div><h3>{status === "running" ? "Current solve" : finishedPhases ? "Last solve" : "Solve phases"}</h3></div><span className="subtle-icon"><Layers3 size={19}/></span></div>
+            <p className="panel-description">Phase times are shown individually, not cumulatively.</p>
+            <ol className="live-phase-list">
+              {Array.from({ length: settings.phases }, (_, index) => {
+                const isCurrent = status === "running" && index === splits.length;
+                const complete = finishedPhases !== null || (status === "running" && index < splits.length);
+                const time = finishedPhases?.[index] ?? (complete ? splits[index] - (splits[index - 1] ?? 0) : isCurrent ? Math.max(0, elapsed - (splits[index - 1] ?? 0)) : null);
+                return <li className={`live-phase${isCurrent ? " current" : ""}${complete ? " complete" : ""}`} key={index} aria-current={isCurrent ? "step" : undefined}><span className="live-phase-number">{complete ? <Check size={14}/> : index + 1}</span><span className="live-phase-name">Phase {index + 1}<small>{isCurrent ? "Current phase" : complete ? "Completed" : "Upcoming"}</small></span><strong>{time === null || time === undefined ? "—" : formatTime(time)}</strong></li>;
+              })}
+            </ol>
+          </section>
+          <div className="timer-bottom"><span><span className="online-dot" /> {settings.inspection ? `${settings.inspectionSeconds}s inspection` : "Inspection off"}</span><button onClick={() => setSettingsOpen(true)} disabled={status !== "idle"}><Layers3 size={14}/> {settings.phases} {settings.phases === 1 ? "phase" : "phases"} <Settings2 size={13}/></button></div>
+          </section>
+          </div>
+
+          <div className="dashboard-column analysis-column">
+          <div className="column-heading"><div className="eyebrow muted">BREAK IT DOWN</div><h2>Phase analysis</h2><p>Understand where your time goes.</p></div>
+          <section className="panel phase-panel" id="phases"><div className="panel-heading"><div><h3>Phase insights</h3><p className="panel-description">Compare your phase performance.</p></div><button className="outline-button" disabled={status !== "idle"} onClick={() => setSettingsOpen(true)}><Settings2 size={15}/> Configure</button></div><div className="phase-summary"><span><span className="online-dot"/> {settings.phases} {settings.phases === 1 ? "phase" : "phases"} configured</span><span>Based on {phaseSolves.length} matching {phaseSolves.length === 1 ? "solve" : "solves"}</span></div><div className="phase-table"><div className="phase-row phase-head"><span>PHASE</span><span>AVG. SHARE</span><span>MEAN</span><span>STD. DEV.</span></div>{phaseStats.map((phase, index) => <div className="phase-row" key={index}><span><i className={`phase-dot phase-${index % 4}`}/> Phase {index + 1}</span><span>{phase.percent === null ? "—" : `${phase.percent.toFixed(1)}%`}</span><span>{phase.mean === null ? "—" : `${formatTime(phase.mean)} s`}</span><span>{phase.deviation === null ? "—" : `${formatTime(phase.deviation)} s`}</span></div>)}</div></section>
+            <section className="panel distribution"><div className="panel-heading"><div><div className="eyebrow muted">FIND YOUR RHYTHM</div><h3>Time distribution</h3></div><span className="subtle-icon"><BarChart3 size={19}/></span></div><p className="panel-description">See where your solves tend to land.</p><div className="chart">{times.length ? buckets.map((bucket, index) => <div className="bar-column" key={index}><div className="bar" title={`${bucket} solves`} style={{ height: `${bucket / maxBucket * 100}%` }} /></div>) : <div className="chart-empty">Your distribution will appear here</div>}</div><div className="chart-labels"><span>{times.length ? formatTime(low) + "s" : "—"}</span><span>SOLVE TIME</span><span>{times.length ? formatTime(maxTime) + "s" : "—"}</span></div><div className="panel-foot">Based on {times.length} {times.length === 1 ? "solve" : "solves"} <span className="legend"><i/> Solve count</span></div></section>
+          </div>
+          </div>
+          <footer>Made for the moments between scrambles. <span>Keep turning ✳</span></footer>
+        </div>
+      </main>
+      {settingsOpen && <div className="modal-backdrop" onClick={closeSettings}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}><div className="modal-heading"><div><div className="eyebrow muted">MAKE IT YOURS</div><h2 id="settings-title">Timer settings</h2></div><button className="icon-button" aria-label="Close settings" onClick={closeSettings}><X size={19}/></button></div><p>Set up your timer for the way you practice.</p><label className="setting-row"><span><strong>Number of phases</strong><small>Press any key to record each phase.</small></span><input type="number" min="1" max="10" value={settings.phases} onChange={(e) => { setSettings({ ...settings, phases: Math.min(10, Math.max(1, Math.round(Number(e.target.value) || 1))) }); setFinishedPhases(null); }}/></label><label className="setting-row"><span><strong>Inspection time</strong><small>Start a countdown before each solve.</small></span><input className="checkbox" type="checkbox" checked={settings.inspection} onChange={(e) => setSettings({ ...settings, inspection: e.target.checked })}/></label>{settings.inspection && <label className="setting-row"><span><strong>Inspection duration</strong><small>From 1 to 60 seconds. Overtime is shown without a penalty.</small></span><div className="input-unit"><input type="number" min="1" max="60" value={settings.inspectionSeconds} onChange={(e) => setSettings({ ...settings, inspectionSeconds: Math.min(60, Math.max(1, Number(e.target.value) || 1)) })}/> sec</div></label>}<button className="done-button" onClick={closeSettings}>Done</button></div></div>}
+    </div>
+  );
+}

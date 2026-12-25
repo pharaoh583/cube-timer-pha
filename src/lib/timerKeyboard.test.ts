@@ -67,6 +67,15 @@ test("controls, modified keys, and settings do not start a timer", () => {
   assert.equal(timerKeyTransition(false, key({ code: "KeyA" }), { ...ready, status: "running", settingsOpen: true }).advance, false);
 });
 
+test("focused controls receive keys during a solve while Escape still cancels", () => {
+  const running: TimerContext = { ...ready, status: "running" };
+  for (const code of ["Space", "Enter", "Tab"]) {
+    assert.deepEqual(timerKeyTransition(true, key({ code, isControl: true }), running),
+      { armed: false, preventDefault: false, advance: false, cancel: false });
+  }
+  assert.equal(timerKeyTransition(false, key({ code: "Escape", isControl: true }), running).cancel, true);
+});
+
 test("releasing another key preserves an armed Space press", () => {
   const transition = timerKeyTransition(true, key({ type: "keyup", code: "KeyA" }), ready);
   assert.deepEqual(transition, { armed: true, preventDefault: false, advance: false, cancel: false });

@@ -142,6 +142,14 @@ export default function Home() {
     }
   }, [event, scramble, settings, settingsOpen, splits, status]);
 
+  const cancelTimer = useCallback(() => {
+    startKeyArmed.current = false;
+    setStatus("idle");
+    setElapsed(0);
+    setSplits([]);
+    setFinishedPhases(null);
+  }, []);
+
   useEffect(() => {
     const isControl = (target: EventTarget | null) =>
       target instanceof HTMLInputElement || target instanceof HTMLSelectElement ||
@@ -158,12 +166,7 @@ export default function Home() {
       }, { status, settingsOpen, scrambleReady: !!scramble });
       startKeyArmed.current = transition.armed;
       if (transition.preventDefault) e.preventDefault();
-      if (transition.cancel) {
-        setStatus("idle");
-        setElapsed(0);
-        setSplits([]);
-        setFinishedPhases(null);
-      }
+      if (transition.cancel) cancelTimer();
       if (transition.advance) advance();
     };
 
@@ -176,7 +179,7 @@ export default function Home() {
       window.removeEventListener("keyup", handleKey);
       window.removeEventListener("blur", blur);
     };
-  }, [advance, scramble, settingsOpen, status]);
+  }, [advance, cancelTimer, scramble, settingsOpen, status]);
 
   const current = useMemo(() => solves.filter((solve) => solve.event === event), [solves, event]);
   const times = current.map((solve) => solve.time);
@@ -248,10 +251,10 @@ export default function Home() {
           <div className="dashboard-column timer-column">
           <div className="column-heading"><div className="eyebrow muted">YOUR PRACTICE</div><h2>Timer</h2><p>{selectedEvent.short} session</p></div>
           <section className="timer-card">
-            <div className="card-top"><div className="card-label"><span className="purple-icon"><Sparkles size={15}/></span> SCRAMBLE <span className="event-pill">{selectedEvent.short}</span></div><div className="scramble-actions"><button title="Copy scramble" disabled={!scramble} onClick={async () => { try { await navigator.clipboard.writeText(scramble); setCopied(true); window.setTimeout(() => setCopied(false), 1600); } catch { setError("Could not copy the scramble."); } focusTimer(); }}>{copied ? <Check size={16}/> : <span className="copy-icon">⧉</span>} <span>{copied ? "Copied" : "Copy"}</span></button><button title="New scramble" disabled={status !== "idle"} onClick={() => { setScramble(""); setScrambleFailed(false); setScrambleVersion((v) => v + 1); focusTimer(); }}><RotateCw size={15}/><span>New scramble</span></button></div></div>
+            <div className="card-top"><div className="card-label"><span className="purple-icon"><Sparkles size={15}/></span> SCRAMBLE <span className="event-pill">{selectedEvent.short}</span></div><div className="scramble-actions"><button title="Copy scramble" aria-label={copied ? "Copied scramble" : "Copy scramble"} disabled={!scramble} onClick={async () => { try { await navigator.clipboard.writeText(scramble); setCopied(true); window.setTimeout(() => setCopied(false), 1600); } catch { setError("Could not copy the scramble."); } focusTimer(); }}>{copied ? <Check size={16}/> : <span className="copy-icon">⧉</span>} <span>{copied ? "Copied" : "Copy"}</span></button><button title="New scramble" aria-label="New scramble" disabled={status !== "idle"} onClick={() => { setScramble(""); setScrambleFailed(false); setScrambleVersion((v) => v + 1); focusTimer(); }}><RotateCw size={15}/><span>New scramble</span></button></div></div>
             <div className="scramble">{scramble || (scrambleFailed ? "Scramble unavailable." : "Generating scramble...")}</div>
             <div className="timer-divider" />
-            <div className="timer-area" ref={timerArea} tabIndex={-1} aria-label="Timer"><div className="timer-status"><span className={status === "running" ? "running-dot" : ""} /> {timerHint}</div><div className={`timer-display ${status !== "idle" ? "timing" : ""}`}>{status === "inspection" ? `${inspectionLeft < 0 ? "+" : ""}${Math.ceil(Math.abs(inspectionLeft))}` : formatTime(elapsed)}</div><div className="timer-instruction"><span className="key">{status === "running" ? "any key" : "space"}</span> {status === "inspection" ? "release to start your solve" : status === "running" ? (splits.length < settings.phases - 1 ? "to record the next phase" : "to finish your solve") : scramble ? "release to start" : "when a scramble is ready"}{status !== "idle" && <> · <span className="key">esc</span> to cancel</>}</div></div>
+            <div className="timer-area" ref={timerArea} tabIndex={-1} aria-label="Timer"><div className="timer-status"><span className={status === "running" ? "running-dot" : ""} /> {timerHint}</div><div className={`timer-display ${status !== "idle" ? "timing" : ""}`}>{status === "inspection" ? `${inspectionLeft < 0 ? "+" : ""}${Math.ceil(Math.abs(inspectionLeft))}` : formatTime(elapsed)}</div><div className="timer-controls"><button className="timer-action" disabled={status === "idle" && !scramble} onClick={advance}>{status === "idle" ? (settings.inspection ? "Start inspection" : "Start solve") : status === "inspection" ? "Start solve" : splits.length < settings.phases - 1 ? "Record phase" : "Finish solve"}</button>{status !== "idle" && <button className="timer-cancel" onClick={cancelTimer}>Cancel</button>}</div><div className="timer-instruction">Keyboard: <span className="key">{status === "running" ? "any key" : "space"}</span> {status === "inspection" ? "release to start your solve" : status === "running" ? (splits.length < settings.phases - 1 ? "to record the next phase" : "to finish your solve") : scramble ? "release to start" : "when a scramble is ready"}{status !== "idle" && <> · <span className="key">esc</span> to cancel</>}</div></div>
 
           <section className="live-phases" aria-label="Solve phases">
             <div className="panel-heading"><div><div className="eyebrow muted">SOLVE BREAKDOWN</div><h3>{status === "running" ? "Current solve" : finishedPhases ? "Last solve" : "Solve phases"}</h3></div><span className="subtle-icon"><Layers3 size={19}/></span></div>
@@ -278,7 +281,7 @@ export default function Home() {
           <footer>Made for the moments between scrambles. <span>Keep turning ✳</span></footer>
         </div>
       </main>
-      {settingsOpen && <div className="modal-backdrop" onClick={closeSettings}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}><div className="modal-heading"><div><div className="eyebrow muted">MAKE IT YOURS</div><h2 id="settings-title">Timer settings</h2></div><button className="icon-button" aria-label="Close settings" onClick={closeSettings}><X size={19}/></button></div><p>Set up your timer for the way you practice.</p><label className="setting-row"><span><strong>Number of phases</strong><small>Press any key to record each phase.</small></span><input type="number" min="1" max="10" value={settings.phases} onChange={(e) => { setSettings({ ...settings, phases: Math.min(10, Math.max(1, Math.round(Number(e.target.value) || 1))) }); setFinishedPhases(null); }}/></label><label className="setting-row"><span><strong>Inspection time</strong><small>Start a countdown before each solve.</small></span><input className="checkbox" type="checkbox" checked={settings.inspection} onChange={(e) => setSettings({ ...settings, inspection: e.target.checked })}/></label>{settings.inspection && <label className="setting-row"><span><strong>Inspection duration</strong><small>From 1 to 60 seconds. Overtime is shown without a penalty.</small></span><div className="input-unit"><input type="number" min="1" max="60" value={settings.inspectionSeconds} onChange={(e) => setSettings({ ...settings, inspectionSeconds: Math.min(60, Math.max(1, Number(e.target.value) || 1)) })}/> sec</div></label>}<button className="done-button" onClick={closeSettings}>Done</button></div></div>}
+      {settingsOpen && <div className="modal-backdrop" onClick={closeSettings}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}><div className="modal-heading"><div><div className="eyebrow muted">MAKE IT YOURS</div><h2 id="settings-title">Timer settings</h2></div><button className="icon-button" aria-label="Close settings" onClick={closeSettings}><X size={19}/></button></div><p>Set up your timer for the way you practice.</p><label className="setting-row"><span><strong>Number of phases</strong><small>Use the timer button or press a key to record each phase.</small></span><input type="number" min="1" max="10" value={settings.phases} onChange={(e) => { setSettings({ ...settings, phases: Math.min(10, Math.max(1, Math.round(Number(e.target.value) || 1))) }); setFinishedPhases(null); }}/></label><label className="setting-row"><span><strong>Inspection time</strong><small>Start a countdown before each solve.</small></span><input className="checkbox" type="checkbox" checked={settings.inspection} onChange={(e) => setSettings({ ...settings, inspection: e.target.checked })}/></label>{settings.inspection && <label className="setting-row"><span><strong>Inspection duration</strong><small>From 1 to 60 seconds. Overtime is shown without a penalty.</small></span><div className="input-unit"><input type="number" min="1" max="60" value={settings.inspectionSeconds} onChange={(e) => setSettings({ ...settings, inspectionSeconds: Math.min(60, Math.max(1, Number(e.target.value) || 1)) })}/> sec</div></label>}<button className="done-button" onClick={closeSettings}>Done</button></div></div>}
     </div>
   );
 }

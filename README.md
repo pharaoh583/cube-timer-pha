@@ -20,6 +20,8 @@ Restart session clears the selected event's saved solves after confirmation; oth
 
 The ao5, ao12 and ao100 use the most recent solves and trim the fastest and slowest 5% (rounded up). Mean and population standard deviation include all solves for the selected event. Phase analysis includes only solves with the currently configured number of phases; phase share is the mean of each solve's phase percentage.
 
+Select a time in Recent solves to see its scramble, scrambled puzzle, and individual phase times. Select a row in Phase insights to see the same statistics as the solve statistics, calculated for that phase using matching solves only. These details are unavailable while inspection or a solve is in progress.
+
 Scrambles are generated on the Next.js server by [cubing.js](https://js.cubing.net/cubing/), so the timer needs a running server to get new scrambles.
 
 Run unit tests with `npm test` (Node.js 22.18 or later).

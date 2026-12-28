@@ -2,6 +2,7 @@ export type Solve = {
   id: string;
   event: "333" | "444" | "skewb";
   time: number;
+  inspectionTime?: number | null;
   phases: number[];
   scramble: string;
   date: number;

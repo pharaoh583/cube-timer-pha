@@ -92,6 +92,7 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const started = useRef(0);
   const inspectionStarted = useRef(0);
+  const inspectionTime = useRef<number | null>(null);
   const storageBlocked = useRef(false);
   const timerArea = useRef<HTMLDivElement>(null);
   const startKeyArmed = useRef(false);
@@ -165,6 +166,7 @@ export default function Home() {
       setSplits([]);
       setFinishedPhases(null);
       setElapsed(0);
+      inspectionTime.current = null;
       if (settings.inspection) {
         inspectionStarted.current = now;
         setInspectionLeft(settings.inspectionSeconds);
@@ -174,6 +176,7 @@ export default function Home() {
         setStatus("running");
       }
     } else if (status === "inspection") {
+      inspectionTime.current = now - inspectionStarted.current;
       started.current = now;
       setStatus("running");
     } else {
@@ -184,7 +187,8 @@ export default function Home() {
       } else {
         const boundaries = [0, ...splits, time];
         const phases = boundaries.slice(1).map((value, index) => value - boundaries[index]);
-        setSolves((previous) => [{ id: crypto.randomUUID(), event, time, phases, scramble, date: Date.now() }, ...previous]);
+        const recordedInspectionTime = inspectionTime.current;
+        setSolves((previous) => [{ id: crypto.randomUUID(), event, time, inspectionTime: recordedInspectionTime, phases, scramble, date: Date.now() }, ...previous]);
         setFinishedPhases(phases);
         setElapsed(time);
         setStatus("idle");
@@ -218,7 +222,17 @@ export default function Home() {
       }, { status, settingsOpen: settingsOpen || !!selectedSolve || selectedPhase !== null, scrambleReady: !!scramble });
       startKeyArmed.current = transition.armed;
       if (transition.preventDefault) e.preventDefault();
+<<<<<<< Updated upstream
       if (transition.cancel) cancelTimer();
+=======
+      if (transition.cancel) {
+        inspectionTime.current = null;
+        setStatus("idle");
+        setElapsed(0);
+        setSplits([]);
+        setFinishedPhases(null);
+      }
+>>>>>>> Stashed changes
       if (transition.advance) advance();
     };
 
@@ -329,6 +343,7 @@ export default function Home() {
       {selectedSolve && <DetailsDialog title="Solve details" returnFocus={detailsTrigger} onClose={() => setSelectedSolve(null)}>
         <p className="details-subtitle">{events.find((item) => item.id === selectedSolve.event)?.label} · {new Date(selectedSolve.date).toLocaleString()}</p>
         <div className="details-time">{formatTime(selectedSolve.time)} <small>s</small></div>
+        <h3 className="details-label">Inspection time</h3><p>{typeof selectedSolve.inspectionTime === "number" && Number.isFinite(selectedSolve.inspectionTime) && selectedSolve.inspectionTime >= 0 ? `${formatTime(selectedSolve.inspectionTime)} s` : selectedSolve.inspectionTime === null ? "Inspection off" : "Not recorded"}</p>
         <h3 className="details-label">Scramble</h3><p className="details-scramble">{selectedSolve.scramble || "Scramble unavailable."}</p>
         {selectedSolve.scramble && <ScramblePicture solve={selectedSolve} />}
         <h3 className="details-label">Phase times</h3><ol className="details-phases">{selectedSolve.phases.map((phase, index) => <li key={index}><span>Phase {index + 1}</span><strong>{formatTime(phase)} s</strong></li>)}</ol>

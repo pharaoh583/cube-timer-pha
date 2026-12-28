@@ -5,18 +5,20 @@ import {
   ArrowDown, BarChart3, Check, ChevronDown, Clock3,
   Layers3, RotateCw, Settings2, Sparkles, Timer, Trash2, X,
 } from "lucide-react";
-import { average, deviation, formatTime, solveStatistics, type Solve } from "@/lib/stats";
+import { average, deviation, formatTime, inspectionAnalysis, solveStatistics, type Solve } from "@/lib/stats";
+import { analysisLayouts, type AnalysisLayout } from "@/lib/eventAnalysis";
 import { timerKeyTransition, type TimerStatus } from "@/lib/timerKeyboard";
+import EventAnalysis from "./EventAnalysis";
 
 type EventId = "333" | "444" | "skewb";
-type Settings = { phases: number; inspection: boolean; inspectionSeconds: number };
+type Settings = { phases: number; inspection: boolean; inspectionSeconds: number; eventLayouts: { "333": boolean; skewb: boolean } };
 
 const events: { id: EventId; label: string; short: string }[] = [
   { id: "333", label: "3×3 Cube", short: "3×3" },
   { id: "444", label: "4×4 Cube", short: "4×4" },
   { id: "skewb", label: "Skewb", short: "Skewb" },
 ];
-const defaults: Settings = { phases: 1, inspection: false, inspectionSeconds: 15 };
+const defaults: Settings = { phases: 1, inspection: false, inspectionSeconds: 15, eventLayouts: { "333": false, skewb: false } };
 const storageKey = "cubicle-timer-v1";
 
 function CubeMark() {
@@ -89,10 +91,12 @@ export default function Home() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedSolve, setSelectedSolve] = useState<Solve | null>(null);
   const [selectedPhase, setSelectedPhase] = useState<number | null>(null);
+  const [inspectionInsightsOpen, setInspectionInsightsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const started = useRef(0);
   const inspectionStarted = useRef(0);
   const inspectionTime = useRef<number | null>(null);
+  const inspectionLimit = useRef<number | null>(null);
   const storageBlocked = useRef(false);
   const timerArea = useRef<HTMLDivElement>(null);
   const startKeyArmed = useRef(false);
@@ -116,6 +120,7 @@ export default function Home() {
             phases: Number.isInteger(data.settings.phases) ? Math.min(10, Math.max(1, data.settings.phases)) : 1,
             inspection: data.settings.inspection === true,
             inspectionSeconds: Number.isFinite(data.settings.inspectionSeconds) ? Math.min(60, Math.max(1, Math.round(data.settings.inspectionSeconds))) : 15,
+            eventLayouts: { "333": data.settings.eventLayouts?.["333"] === true, skewb: data.settings.eventLayouts?.skewb === true },
           });
         }
         if (events.some((item) => item.id === data.event)) setEvent(data.event);
@@ -158,8 +163,11 @@ export default function Home() {
     return () => window.clearInterval(interval);
   }, [status, settings.inspectionSeconds]);
 
+  const eventLayout: AnalysisLayout | undefined = event === "333" ? "333-cfop" : event === "skewb" ? "skewb-layers" : undefined;
+  const recordingLayout = eventLayout && event !== "444" && settings.eventLayouts[event] && settings.phases === analysisLayouts[eventLayout].phases.length ? eventLayout : undefined;
+
   const advance = useCallback(() => {
-    if (settingsOpen || selectedSolve || selectedPhase !== null) return;
+    if (settingsOpen || selectedSolve || selectedPhase !== null || inspectionInsightsOpen) return;
     const now = performance.now();
     if (status === "idle") {
       if (!scramble) return;
@@ -167,8 +175,10 @@ export default function Home() {
       setFinishedPhases(null);
       setElapsed(0);
       inspectionTime.current = null;
+      inspectionLimit.current = null;
       if (settings.inspection) {
         inspectionStarted.current = now;
+        inspectionLimit.current = settings.inspectionSeconds * 1000;
         setInspectionLeft(settings.inspectionSeconds);
         setStatus("inspection");
       } else {
@@ -188,7 +198,8 @@ export default function Home() {
         const boundaries = [0, ...splits, time];
         const phases = boundaries.slice(1).map((value, index) => value - boundaries[index]);
         const recordedInspectionTime = inspectionTime.current;
-        setSolves((previous) => [{ id: crypto.randomUUID(), event, time, inspectionTime: recordedInspectionTime, phases, scramble, date: Date.now() }, ...previous]);
+        const recordedInspectionLimit = inspectionLimit.current;
+        setSolves((previous) => [{ id: crypto.randomUUID(), event, time, inspectionTime: recordedInspectionTime, inspectionLimit: recordedInspectionLimit, analysisLayout: recordingLayout, phases, scramble, date: Date.now() }, ...previous]);
         setFinishedPhases(phases);
         setElapsed(time);
         setStatus("idle");
@@ -196,10 +207,12 @@ export default function Home() {
         setScrambleVersion((version) => version + 1);
       }
     }
-  }, [event, scramble, settings, settingsOpen, selectedSolve, selectedPhase, splits, status]);
+  }, [event, scramble, settings, settingsOpen, selectedSolve, selectedPhase, inspectionInsightsOpen, recordingLayout, splits, status]);
 
   const cancelTimer = useCallback(() => {
     startKeyArmed.current = false;
+    inspectionTime.current = null;
+    inspectionLimit.current = null;
     setStatus("idle");
     setElapsed(0);
     setSplits([]);
@@ -219,20 +232,10 @@ export default function Home() {
         repeat: e.repeat,
         modified: e.ctrlKey || e.altKey || e.metaKey,
         isControl: isControl(e.target),
-      }, { status, settingsOpen: settingsOpen || !!selectedSolve || selectedPhase !== null, scrambleReady: !!scramble });
+      }, { status, settingsOpen: settingsOpen || !!selectedSolve || selectedPhase !== null || inspectionInsightsOpen, scrambleReady: !!scramble });
       startKeyArmed.current = transition.armed;
       if (transition.preventDefault) e.preventDefault();
-<<<<<<< Updated upstream
       if (transition.cancel) cancelTimer();
-=======
-      if (transition.cancel) {
-        inspectionTime.current = null;
-        setStatus("idle");
-        setElapsed(0);
-        setSplits([]);
-        setFinishedPhases(null);
-      }
->>>>>>> Stashed changes
       if (transition.advance) advance();
     };
 
@@ -245,11 +248,12 @@ export default function Home() {
       window.removeEventListener("keyup", handleKey);
       window.removeEventListener("blur", blur);
     };
-  }, [advance, cancelTimer, scramble, settingsOpen, selectedSolve, selectedPhase, status]);
+  }, [advance, cancelTimer, scramble, settingsOpen, selectedSolve, selectedPhase, inspectionInsightsOpen, status]);
 
   const current = useMemo(() => solves.filter((solve) => solve.event === event), [solves, event]);
   const times = current.map((solve) => solve.time);
   const phaseSolves = current.filter((solve) => solve.phases.length === settings.phases);
+  const inspectionStats = useMemo(() => inspectionAnalysis(current, settings.phases), [current, settings.phases]);
   const phaseStats = Array.from({ length: settings.phases }, (_, index) => {
     const values = phaseSolves.map((solve) => solve.phases[index]);
     return { mean: average(values), deviation: deviation(values), percent: average(phaseSolves.map((solve) => solve.time > 0 ? solve.phases[index] / solve.time * 100 : 0)) };
@@ -323,7 +327,7 @@ export default function Home() {
                 const isCurrent = status === "running" && index === splits.length;
                 const complete = finishedPhases !== null || (status === "running" && index < splits.length);
                 const time = finishedPhases?.[index] ?? (complete ? splits[index] - (splits[index - 1] ?? 0) : isCurrent ? Math.max(0, elapsed - (splits[index - 1] ?? 0)) : null);
-                return <li className={`live-phase${isCurrent ? " current" : ""}${complete ? " complete" : ""}`} key={index} aria-current={isCurrent ? "step" : undefined}><span className="live-phase-number">{complete ? <Check size={14}/> : index + 1}</span><span className="live-phase-name">Phase {index + 1}<small>{isCurrent ? "Current phase" : complete ? "Completed" : "Upcoming"}</small></span><strong>{time === null || time === undefined ? "—" : formatTime(time)}</strong></li>;
+                return <li className={`live-phase${isCurrent ? " current" : ""}${complete ? " complete" : ""}`} key={index} aria-current={isCurrent ? "step" : undefined}><span className="live-phase-number">{complete ? <Check size={14}/> : index + 1}</span><span className="live-phase-name">{recordingLayout ? analysisLayouts[recordingLayout].phases[index] : `Phase ${index + 1}`}<small>{isCurrent ? "Current phase" : complete ? "Completed" : "Upcoming"}</small></span><strong>{time === null || time === undefined ? "—" : formatTime(time)}</strong></li>;
               })}
             </ol>
           </section>
@@ -334,9 +338,11 @@ export default function Home() {
           <div className="dashboard-column analysis-column">
           <div className="column-heading"><div className="eyebrow muted">BREAK IT DOWN</div><h2>Phase analysis</h2><p>Understand where your time goes.</p></div>
           <section className="panel phase-panel" id="phases"><div className="panel-heading"><div><h3>Phase insights</h3><p className="panel-description">Compare your phase performance.</p></div><button className="outline-button" disabled={status !== "idle"} onClick={() => setSettingsOpen(true)}><Settings2 size={15}/> Configure</button></div><div className="phase-summary"><span><span className="online-dot"/> {settings.phases} {settings.phases === 1 ? "phase" : "phases"} configured</span><span>Based on {phaseSolves.length} matching {phaseSolves.length === 1 ? "solve" : "solves"}</span></div><div className="phase-table"><div className="phase-row phase-head"><span>PHASE</span><span>AVG. SHARE</span><span>MEAN</span><span>STD. DEV.</span></div>{phaseStats.map((phase, index) => <button type="button" className="phase-row phase-detail-button" key={index} disabled={status !== "idle"} aria-label={`View phase ${index + 1} statistics`} onClick={() => { startKeyArmed.current = false; setSelectedPhase(index); }}><span><i className={`phase-dot phase-${index % 4}`}/> Phase {index + 1}</span><span>{phase.percent === null ? "—" : `${phase.percent.toFixed(1)}%`}</span><span>{phase.mean === null ? "—" : `${formatTime(phase.mean)} s`}</span><span>{phase.deviation === null ? "—" : `${formatTime(phase.deviation)} s`}</span></button>)}</div></section>
+          <button type="button" className="outline-button inspection-insights-button" disabled={status !== "idle"} onClick={(e) => { detailsTrigger.current = e.currentTarget; startKeyArmed.current = false; setInspectionInsightsOpen(true); }}><BarChart3 size={15}/> Inspection insights</button>
             <section className="panel distribution"><div className="panel-heading"><div><div className="eyebrow muted">FIND YOUR RHYTHM</div><h3>Time distribution</h3></div><span className="subtle-icon"><BarChart3 size={19}/></span></div><p className="panel-description">See where your solves tend to land, with a count for every time range.</p>{times.length ? <><div className="distribution-summary"><div><span>FASTEST</span><strong>{formatTime(low)} s</strong></div><div><span>MOST COMMON</span><strong>{formatTime(distributionBuckets[peakBucket].start)}–{formatTime(distributionBuckets[peakBucket].end)} s</strong></div><div><span>SLOWEST</span><strong>{formatTime(maxTime)} s</strong></div></div><div className="chart" role="img" aria-label={`Time distribution from ${formatTime(low)} seconds to ${formatTime(maxTime)} seconds`}>{distributionBuckets.map((bucket, index) => <div className="bar-column" key={index}><span className={`bar-count${bucket.count ? " visible" : ""}`}>{bucket.count || ""}</span><div className="bar" title={`${bucket.count} ${bucket.count === 1 ? "solve" : "solves"}: ${formatTime(bucket.start)}–${formatTime(bucket.end)} s`} style={{ height: `${bucket.count / maxBucket * 100}%` }} /></div>)}</div><div className="chart-labels"><span>Fastest · {formatTime(low)} s</span><span>Mean · {meanTime === null ? "—" : `${formatTime(meanTime)} s`}</span><span>Slowest · {formatTime(maxTime)} s</span></div><div className="distribution-ranges" aria-label="Distribution ranges">{distributionBuckets.map((bucket, index) => <span key={index} title={`${bucket.count} ${bucket.count === 1 ? "solve" : "solves"} in ${formatTime(bucket.start)}–${formatTime(bucket.end)} s`}>{formatTime(bucket.start)}–{formatTime(bucket.end)} s: <strong>{bucket.count}</strong></span>)}</div></> : <><div className="chart"><div className="chart-empty">Your distribution will appear here</div></div><div className="chart-labels"><span>—</span><span>SOLVE TIME</span><span>—</span></div></>}<div className="panel-foot">Based on {times.length} {times.length === 1 ? "solve" : "solves"} <span className="legend"><i/> Solve count</span></div></section>
           </div>
           </div>
+          {eventLayout && <EventAnalysis solves={current} layout={eventLayout} disabled={status !== "idle"} onConfigure={() => setSettingsOpen(true)} />}
           <footer>Made for the moments between scrambles. <span>Keep turning ✳</span></footer>
         </div>
       </main>
@@ -346,13 +352,40 @@ export default function Home() {
         <h3 className="details-label">Inspection time</h3><p>{typeof selectedSolve.inspectionTime === "number" && Number.isFinite(selectedSolve.inspectionTime) && selectedSolve.inspectionTime >= 0 ? `${formatTime(selectedSolve.inspectionTime)} s` : selectedSolve.inspectionTime === null ? "Inspection off" : "Not recorded"}</p>
         <h3 className="details-label">Scramble</h3><p className="details-scramble">{selectedSolve.scramble || "Scramble unavailable."}</p>
         {selectedSolve.scramble && <ScramblePicture solve={selectedSolve} />}
-        <h3 className="details-label">Phase times</h3><ol className="details-phases">{selectedSolve.phases.map((phase, index) => <li key={index}><span>Phase {index + 1}</span><strong>{formatTime(phase)} s</strong></li>)}</ol>
+        <h3 className="details-label">Phase times</h3><ol className="details-phases">{selectedSolve.phases.map((phase, index) => <li key={index}><span>{selectedSolve.analysisLayout && analysisLayouts[selectedSolve.analysisLayout]?.event === selectedSolve.event && analysisLayouts[selectedSolve.analysisLayout].phases.length === selectedSolve.phases.length ? analysisLayouts[selectedSolve.analysisLayout].phases[index] : `Phase ${index + 1}`}</span><strong>{formatTime(phase)} s</strong></li>)}</ol>
       </DetailsDialog>}
       {selectedPhase !== null && <DetailsDialog title={`Phase ${selectedPhase + 1} statistics`} returnFocus={detailsTrigger} onClose={() => setSelectedPhase(null)}>
         <p className="details-subtitle">Based on {phaseSolves.length} {phaseSolves.length === 1 ? "solve" : "solves"} with {settings.phases} {settings.phases === 1 ? "phase" : "phases"}.</p>
         <StatisticsTable values={phaseSolves.map((solve) => solve.phases[selectedPhase])} />
       </DetailsDialog>}
-      {settingsOpen && <div className="modal-backdrop" onClick={closeSettings}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}><div className="modal-heading"><div><div className="eyebrow muted">MAKE IT YOURS</div><h2 id="settings-title">Timer settings</h2></div><button className="icon-button" aria-label="Close settings" onClick={closeSettings}><X size={19}/></button></div><p>Set up your timer for the way you practice.</p><label className="setting-row"><span><strong>Number of phases</strong><small>Use the timer button or press a key to record each phase.</small></span><input type="number" min="1" max="10" value={settings.phases} onChange={(e) => { setSettings({ ...settings, phases: Math.min(10, Math.max(1, Math.round(Number(e.target.value) || 1))) }); setFinishedPhases(null); }}/></label><label className="setting-row"><span><strong>Inspection time</strong><small>Start a countdown before each solve.</small></span><input className="checkbox" type="checkbox" checked={settings.inspection} onChange={(e) => setSettings({ ...settings, inspection: e.target.checked })}/></label>{settings.inspection && <label className="setting-row"><span><strong>Inspection duration</strong><small>From 1 to 60 seconds. Overtime is shown without a penalty.</small></span><div className="input-unit"><input type="number" min="1" max="60" value={settings.inspectionSeconds} onChange={(e) => setSettings({ ...settings, inspectionSeconds: Math.min(60, Math.max(1, Number(e.target.value) || 1)) })}/> sec</div></label>}<button className="done-button" onClick={closeSettings}>Done</button></div></div>}
+      {inspectionInsightsOpen && <DetailsDialog title="Inspection insights" returnFocus={detailsTrigger} onClose={() => setInspectionInsightsOpen(false)}>
+        <p className="details-subtitle">{selectedEvent.label} · {inspectionStats.inspectedCount} {inspectionStats.inspectedCount === 1 ? "solve" : "solves"} with recorded inspection.</p>
+        <h3 className="details-label">Inspection consistency</h3>
+        <table className="stats-table"><tbody>
+          <tr><th scope="row">Mean inspection</th><td>{inspectionStats.mean === null ? "—" : `${formatTime(inspectionStats.mean)} s`}</td></tr>
+          <tr><th scope="row">Std. deviation</th><td>{inspectionStats.deviation === null ? "—" : `${formatTime(inspectionStats.deviation)} s`}</td></tr>
+          <tr><th scope="row">Overtime</th><td>{inspectionStats.overtimeTotal ? `${inspectionStats.overtimeCount} / ${inspectionStats.overtimeTotal} (${(inspectionStats.overtimeCount / inspectionStats.overtimeTotal * 100).toFixed(1)}%)` : "—"}</td></tr>
+        </tbody></table>
+        <p className="insights-note">Overtime means inspection exceeded the limit saved for that solve. {inspectionStats.missingLimitCount} recorded {inspectionStats.missingLimitCount === 1 ? "solve has" : "solves have"} no saved limit and {inspectionStats.missingLimitCount === 1 ? "is" : "are"} excluded from overtime and group comparisons.</p>
+        <h3 className="details-label">Inspection length vs. performance</h3>
+        <p className="insights-note">Groups use the fraction of each solve&apos;s inspection limit, including overtime. First-phase averages use only solves with {settings.phases} {settings.phases === 1 ? "phase" : "phases"}.</p>
+        <div className="insights-table-wrap"><table className="stats-table insights-table"><thead><tr><th scope="col">GROUP</th><th scope="col">SOLVES</th><th scope="col">MEAN SOLVE</th><th scope="col">MEAN PHASE 1</th></tr></thead><tbody>
+          {inspectionStats.groups.map((group) => <tr key={group.label}><th scope="row">{group.label}<small>{group.range}</small></th><td>{group.count}</td><td>{group.solveMean === null ? "—" : `${formatTime(group.solveMean)} s`}</td><td>{group.firstPhaseMean === null ? "—" : `${formatTime(group.firstPhaseMean)} s`} <small>({group.firstPhaseCount})</small></td></tr>)}
+        </tbody></table></div>
+        <p className="insights-note">Numbers in parentheses are the matching first-phase sample sizes. Comparisons show association, not cause.</p>
+        <h3 className="details-label">Phase performance</h3>
+        <p className="insights-note">Based on {inspectionStats.phaseCount} inspected {inspectionStats.phaseCount === 1 ? "solve" : "solves"} with {settings.phases} {settings.phases === 1 ? "phase" : "phases"}. A high mean indicates time spent; a high standard deviation indicates variability.{settings.phases === 1 && " With one phase, phase 1 is the whole solve."}</p>
+        <table className="stats-table insights-table"><thead><tr><th scope="col">PHASE</th><th scope="col">MEAN</th><th scope="col">STD. DEV.</th></tr></thead><tbody>{inspectionStats.phases.map((phase, index) => <tr key={index}><th scope="row">Phase {index + 1}</th><td>{phase.mean === null ? "—" : `${formatTime(phase.mean)} s`}</td><td>{phase.deviation === null ? "—" : `${formatTime(phase.deviation)} s`}</td></tr>)}</tbody></table>
+      </DetailsDialog>}
+      {settingsOpen && <div className="modal-backdrop" onClick={closeSettings}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-heading"><div><div className="eyebrow muted">MAKE IT YOURS</div><h2 id="settings-title">Timer settings</h2></div><button className="icon-button" aria-label="Close settings" onClick={closeSettings}><X size={19}/></button></div>
+        <p>Set up your timer for the way you practice.</p>
+        <label className="setting-row"><span><strong>Number of phases</strong><small>Use the timer button or press a key to record each phase.</small></span><input type="number" min="1" max="10" value={settings.phases} onChange={(e) => { setSettings({ ...settings, phases: Math.min(10, Math.max(1, Math.round(Number(e.target.value) || 1))) }); setFinishedPhases(null); }}/></label>
+        {eventLayout && event !== "444" && <label className="setting-row"><span><strong>Record named {selectedEvent.short} phases</strong><small>{analysisLayouts[eventLayout].phases.join(" → ")}. Enabling sets {analysisLayouts[eventLayout].phases.length} phases. Only new solves recorded with this layout are included in detailed analysis.{settings.eventLayouts[event] && !recordingLayout && " Inactive until the phase count matches."}</small></span><input className="checkbox" type="checkbox" checked={settings.eventLayouts[event]} onChange={(e) => { setSettings({ ...settings, phases: e.target.checked ? analysisLayouts[eventLayout].phases.length : settings.phases, eventLayouts: { ...settings.eventLayouts, [event]: e.target.checked } }); setFinishedPhases(null); }}/></label>}
+        <label className="setting-row"><span><strong>Inspection time</strong><small>Start a countdown before each solve.</small></span><input className="checkbox" type="checkbox" checked={settings.inspection} onChange={(e) => setSettings({ ...settings, inspection: e.target.checked })}/></label>
+        {settings.inspection && <label className="setting-row"><span><strong>Inspection duration</strong><small>From 1 to 60 seconds. Overtime is shown without a penalty.</small></span><div className="input-unit"><input type="number" min="1" max="60" value={settings.inspectionSeconds} onChange={(e) => setSettings({ ...settings, inspectionSeconds: Math.min(60, Math.max(1, Number(e.target.value) || 1)) })}/> sec</div></label>}
+        <button className="done-button" onClick={closeSettings}>Done</button>
+      </div></div>}
     </div>
   );
 }

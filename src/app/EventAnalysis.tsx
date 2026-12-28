@@ -1,6 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { analysisLayouts, eventAnalysis, quantile, type AnalysisLayout } from "@/lib/eventAnalysis";
+import { filterTaggedSolves, type TagFilters } from "@/lib/solveTags";
 import { deviation, formatTime, type Solve } from "@/lib/stats";
+import { TagFilterControls, TagInsights } from "./TagInsights";
 
 const time = (value: number | null) => value === null ? "—" : `${formatTime(value)} s`;
 
@@ -24,7 +26,9 @@ function ScatterPlot({ label, points }: { label: string; points: { id: string; i
 }
 
 export default function EventAnalysis({ solves, layout, onConfigure, disabled }: { solves: Solve[]; layout: AnalysisLayout; onConfigure: () => void; disabled: boolean }) {
-  const analysis = useMemo(() => eventAnalysis(solves, layout), [solves, layout]);
+  const [tagFilters, setTagFilters] = useState<TagFilters>({});
+  const filteredSolves = useMemo(() => layout === "skewb-layers" ? filterTaggedSolves(solves, tagFilters) : solves, [solves, layout, tagFilters]);
+  const analysis = useMemo(() => eventAnalysis(filteredSolves, layout), [filteredSolves, layout]);
   const labels = analysisLayouts[layout].phases;
   const is333 = layout === "333-cfop";
   const correlations = is333
@@ -41,7 +45,7 @@ export default function EventAnalysis({ solves, layout, onConfigure, disabled }:
   const maxMedian = analysis.phaseSummary.reduce((max, phase) => Math.max(max, phase.median ?? 0), 0);
   return <section className="panel event-analysis" aria-label={`${is333 ? "3×3" : "Skewb"} detailed analysis`}>
     <div className="panel-heading"><div><div className="eyebrow muted">PRACTICE INSIGHTS</div><h3>{is333 ? "3×3" : "Skewb"} detailed analysis</h3></div><button className="outline-button" type="button" disabled={disabled} onClick={onConfigure}>Configure</button></div>
-    <p>{analysis.matching.length} explicitly labelled {analysis.matching.length === 1 ? "solve" : "solves"}. Older and unlabelled solves are excluded.</p>
+    <p>{analysis.matching.length} {analysis.matching.length === 1 ? "solve" : "solves"} recorded with this event&apos;s named phase layout. Generic-phase solves are excluded.</p>
     <details className="analysis-guide"><summary>How to read practice insights</summary>
       <p>Use the phase summary to see where time is spent and how consistent each phase is. Compare the plots and correlations for patterns, then review flagged scrambles and try a relevant drill. Results are descriptive, not diagnoses; gather more solves before drawing conclusions.</p>
       {is333
@@ -49,7 +53,9 @@ export default function EventAnalysis({ solves, layout, onConfigure, disabled }:
         : <p><strong>First layer</strong> is the opening layer and <strong>last layer</strong> is the remaining part of the solve. Record the split consistently at the same boundary.</p>}
       <p>Only solves recorded with this event&apos;s named layout are included. Plots and correlations involving inspection need a recorded inspection; sample sizes can therefore differ. A dash means a value cannot be calculated from the available data.</p>
     </details>
-    {!analysis.matching.length ? <p>Enable the named split layout in settings and record a solve to begin.</p> : <>
+    {!is333 && <TagFilterControls filters={tagFilters} onFiltersChange={setTagFilters} />}
+    {!analysis.matching.length ? <p>No matching named-layout solves. Check the filters or enable the named split layout in settings and record a solve.</p> : <>
+      {!is333 && <TagInsights solves={analysis.matching} />}
       <section className="event-analysis-section"><h4>Phase summary</h4>
         <p><strong>Median</strong> is the middle time. <strong>IQR</strong> is the spread of the middle 50% of times; a larger IQR means less consistency. <strong>Median share</strong> is the middle percentage of a solve spent in that phase. <strong>High outliers</strong> count unusually slow phase times above Q3 + 1.5 × IQR, where Q3 is the 75th percentile.</p>
         <div className="insights-table-wrap"><table className="stats-table insights-table"><thead><tr><th scope="col">PHASE</th><th scope="col">MEDIAN</th><th scope="col">IQR</th><th scope="col">MED. SHARE</th><th scope="col">HIGH OUTLIERS</th></tr></thead><tbody>

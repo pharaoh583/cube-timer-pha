@@ -47,7 +47,7 @@ export function spearman(pairs: [number, number][]): number | null {
   return xVariance && yVariance ? covariance / Math.sqrt(xVariance * yVariance) : null;
 }
 
-function validInspection(solve: Solve): number | null {
+export function validInspection(solve: Solve): number | null {
   return typeof solve.inspectionTime === "number" && Number.isFinite(solve.inspectionTime) && solve.inspectionTime >= 0
     ? solve.inspectionTime : null;
 }

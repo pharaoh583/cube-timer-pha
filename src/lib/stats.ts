@@ -1,3 +1,5 @@
+import type { SolveTags } from "./solveTags.ts";
+
 export type Solve = {
   id: string;
   event: "333" | "444" | "skewb";
@@ -5,6 +7,7 @@ export type Solve = {
   inspectionTime?: number | null;
   inspectionLimit?: number | null;
   analysisLayout?: "333-cfop" | "skewb-layers";
+  tags?: SolveTags;
   phases: number[];
   scramble: string;
   date: number;

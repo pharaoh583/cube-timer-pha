@@ -1,5 +1,11 @@
 export type TimerStatus = "idle" | "inspection" | "running";
 
+const phaseCooldownMs = 200;
+
+export function canRecordPhase(lastPhaseTime: number | null, now: number): boolean {
+  return lastPhaseTime === null || now - lastPhaseTime >= phaseCooldownMs;
+}
+
 type KeyInput = {
   type: "keydown" | "keyup";
   code: string;

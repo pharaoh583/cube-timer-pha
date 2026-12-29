@@ -8,7 +8,7 @@ import {
 import { average, deviation, formatTime, inspectionAnalysis, solveStatistics, type Solve } from "@/lib/stats";
 import { analysisLayouts, type AnalysisLayout } from "@/lib/eventAnalysis";
 import type { SolveTags } from "@/lib/solveTags";
-import { timerKeyTransition, type TimerStatus } from "@/lib/timerKeyboard";
+import { canRecordPhase, timerKeyTransition, type TimerStatus } from "@/lib/timerKeyboard";
 import EventAnalysis from "./EventAnalysis";
 import { SolveTagsEditor } from "./TagInsights";
 
@@ -105,6 +105,7 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [tagSaveNotice, setTagSaveNotice] = useState<TagSaveNotice | null>(null);
   const started = useRef(0);
+  const lastPhaseTime = useRef<number | null>(null);
   const inspectionStarted = useRef(0);
   const inspectionTime = useRef<number | null>(null);
   const inspectionLimit = useRef<number | null>(null);
@@ -207,6 +208,7 @@ export default function Home() {
       setSplits([]);
       setFinishedPhases(null);
       setElapsed(0);
+      lastPhaseTime.current = null;
       inspectionTime.current = null;
       inspectionLimit.current = null;
       if (settings.inspection) {
@@ -223,8 +225,10 @@ export default function Home() {
       started.current = now;
       setStatus("running");
     } else {
+      if (!canRecordPhase(lastPhaseTime.current, now)) return;
       const time = now - started.current;
       if (splits.length < settings.phases - 1) {
+        lastPhaseTime.current = now;
         setSplits([...splits, time]);
         setElapsed(time);
       } else {
@@ -245,6 +249,7 @@ export default function Home() {
 
   const cancelTimer = useCallback(() => {
     startKeyArmed.current = false;
+    lastPhaseTime.current = null;
     inspectionTime.current = null;
     inspectionLimit.current = null;
     setStatus("idle");

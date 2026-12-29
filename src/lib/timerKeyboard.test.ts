@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { timerKeyTransition } from "./timerKeyboard.ts";
+import { canRecordPhase, timerKeyTransition } from "./timerKeyboard.ts";
 
 type KeyInput = Parameters<typeof timerKeyTransition>[1];
 type TimerContext = Parameters<typeof timerKeyTransition>[2];
@@ -13,6 +13,15 @@ const key = (overrides: Partial<KeyInput> = {}): KeyInput => ({
   modified: false,
   isControl: false,
   ...overrides,
+});
+
+test("phase recordings allow the first press and enforce a 200 ms cooldown thereafter", () => {
+  assert.equal(canRecordPhase(null, 0), true);
+  assert.equal(canRecordPhase(1000, 1000), false);
+  assert.equal(canRecordPhase(1000, 1199), false);
+  assert.equal(canRecordPhase(1000, 1200), true);
+  assert.equal(canRecordPhase(1200, 1399), false);
+  assert.equal(canRecordPhase(1200, 1400), true);
 });
 
 test("Space arms on keydown and starts only on release", () => {
